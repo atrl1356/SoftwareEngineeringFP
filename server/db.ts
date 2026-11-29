@@ -85,6 +85,8 @@ export class Store {
     )
 
     this.tx(() => {
+      if (!this.all('PRAGMA table_info(questions)').some((c) => c.name === 'parts'))
+        this.sql.exec('ALTER TABLE questions ADD COLUMN parts TEXT')
       if (
         !this.all('PRAGMA table_info(activities)').some(
           (c) => c.name === 'removed_at',

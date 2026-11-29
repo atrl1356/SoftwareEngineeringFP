@@ -1,6 +1,36 @@
 import { describe, it, expect, vi } from 'vitest'
 import { sample, setup, url } from './support'
-import { parseBook, type Book, type Tab } from '../server/sheets'
+import { parseBook, questionNumber, type Book, type Tab } from '../server/sheets'
+
+it('正規化單題與題組題號並拒絕無效編號', () => {
+  expect(questionNumber(' ０１-０２ ')).toEqual({ main: '1', sub: '2' })
+  expect(questionNumber('03')).toEqual({ main: '3' })
+  for (const value of ['0', '1-0', '0-1', '1-', '1-2-3', '1.5', ''])
+    expect(questionNumber(value)).toBeNull()
+})
+
+it('題組與單題混合，並拒絕正規化後重號及主題衝突', () => {
+  const b = sample(), t = b.tabs[0]
+  t.rows[2][0] = { userEnteredValue: { stringValue: '１-０１' } }
+  t.rows[3][0] = { userEnteredValue: { stringValue: '1-2' } }
+  const parsed = parseBook(b, 1)
+  expect(parsed.questions).toHaveLength(5)
+  expect(parsed.questions[0].parts?.map((p) => p.q)).toEqual(['1-1','1-2'])
+  expect(parsed.questions[0].parts?.flatMap((p) => p.targets.map((v) => v.address))).toEqual(['C3','D3','C4','D4'])
+  t.rows[3][0] = { userEnteredValue: { stringValue: '1-1' } }
+  expect(() => parseBook(b, 1)).toThrow('重複')
+  t.rows[3][0] = { userEnteredValue: { stringValue: '1' } }
+  expect(() => parseBook(b, 1)).toThrow('重複')
+  t.rows[3][0] = { userEnteredValue: { stringValue: '1-2' } }
+  t.protections.push({range:{startRowIndex:3,endRowIndex:4,startColumnIndex:3,endColumnIndex:4}})
+  expect(() => parseBook(b, 1)).toThrow('受保護')
+  t.protections = []
+  t.merges.push({startRowIndex:2,endRowIndex:4,startColumnIndex:0,endColumnIndex:1})
+  expect(() => parseBook(b, 1)).toThrow('不可跨列合併')
+  t.merges.pop()
+  t.merges.push({startRowIndex:2,endRowIndex:4,startColumnIndex:3,endColumnIndex:4})
+  expect(() => parseBook(b, 1)).toThrow()
+})
 const variants: [string, (b: Book, t: Tab) => unknown, RegExp][] = [
   ['缺少表頭', (_, t) => t.rows[0].pop(), /搶答勝組/],
   [

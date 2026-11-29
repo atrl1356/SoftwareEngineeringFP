@@ -132,13 +132,14 @@ export class Quiz {
       this.db.run('DELETE FROM questions WHERE aid=?', aid)
       imported.questions.forEach((q, i) =>
         this.db.run(
-          'INSERT INTO questions(aid,q,label,stem,pos,targets) VALUES(?,?,?,?,?,?)',
+          'INSERT INTO questions(aid,q,label,stem,pos,targets,parts) VALUES(?,?,?,?,?,?,?)',
           aid,
           q.q,
           q.label,
           q.stem,
           i,
           JSON.stringify(q.targets),
+          q.parts ? JSON.stringify(q.parts) : null,
         ),
       )
       this.db.run(
@@ -168,7 +169,7 @@ export class Quiz {
     )!.import_revision
     const src = JSON.parse(a.source)
     const original = this.db.all(
-      'SELECT q,label,stem FROM questions WHERE aid=? ORDER BY pos',
+      'SELECT q,label,stem,parts FROM questions WHERE aid=? ORDER BY pos',
       aid,
     )
     check(
@@ -182,7 +183,9 @@ export class Quiz {
           (q, i) =>
             q.q === original[i].q &&
             q.label === original[i].label &&
-            q.stem === original[i].stem,
+            q.stem === original[i].stem &&
+            JSON.stringify(q.parts?.map((p) => [p.q,p.label,p.stem]) ?? null) ===
+              JSON.stringify(original[i].parts ? JSON.parse(original[i].parts).map((p: {q:string;label:string;stem:string}) => [p.q,p.label,p.stem]) : null),
         ),
       '原表已變更，請重新匯入',
       409,
@@ -236,11 +239,22 @@ export class Quiz {
       return { phase: this.activity(aid).phase }
     })
   }
-  submit(s: Row, aid: string, q: string, text: string, seq: number) {
+  submit(s: Row, aid: string, q: string, text: string | Record<string, unknown>, seq: number) {
     check(s.aid === aid && s.gid, '無權提交', 403)
-    const answer = text.replace(/\r\n?/g, '\n')
     return this.db.tx(() => {
       const a = this.activity(aid)
+      const item = this.db.one('SELECT parts FROM questions WHERE aid=? AND q=?', aid, q)
+      check(item, '題號無效')
+      const parts: {q:string}[] | null = item.parts ? JSON.parse(item.parts) : null
+      let answer: string
+      if (parts) {
+        check(typeof text === 'object' && text !== null && !Array.isArray(text), '請填寫所有小題答案')
+        check(Object.keys(text).length === parts.length && parts.every((p) => typeof text[p.q] === 'string' && (text[p.q] as string).trim()), '請填寫所有小題答案')
+        answer = JSON.stringify(Object.fromEntries(parts.map((p) => [p.q, (text[p.q] as string).replace(/\r\n?/g, '\n')])))
+      } else {
+        check(typeof text === 'string', '答案格式無效')
+        answer = text.replace(/\r\n?/g, '\n')
+      }
       const prior = this.db.one(
         'SELECT answer FROM submissions WHERE aid=? AND q=? AND gid=?',
         aid,
@@ -289,7 +303,7 @@ export class Quiz {
           : this.db
               .all(
                 `
-        SELECT q.q,q.label,own.answer AS ownAnswer,
+        SELECT q.q,q.label,q.parts,own.answer AS ownAnswer,
                CASE WHEN a.named_groups THEN g.name ELSE g.label END AS winner,
                CASE WHEN q.published=1 THEN best.answer END AS winningAnswer
         FROM questions q
@@ -304,6 +318,7 @@ export class Quiz {
               .map((r) => ({
                 q: r.q,
                 label: r.label,
+                ...(r.parts ? { parts: JSON.parse(r.parts).map((p: {q:string;label:string}) => ({ q:p.q, label:p.label })) } : {}),
                 ownAnswer: r.ownAnswer,
                 ...(closed ? { winner: r.winner } : {}),
                 ...(closed && r.winningAnswer != null
@@ -339,6 +354,7 @@ export class Quiz {
       return {
         q: q.q,
         label: q.label,
+        ...(q.parts ? { parts: JSON.parse(q.parts).map((p: {q:string;label:string}) => ({ q:p.q, label:p.label })) } : {}),
         ...(a.phase === '已結束'
           ? { winner: best ? (a.named_groups ? best.name : best.label) : null }
           : {}),
