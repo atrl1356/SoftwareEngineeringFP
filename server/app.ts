@@ -268,7 +268,7 @@ export function application(opts: Options) {
         session(r),
         param(r, 'aid'),
         param(r, 'q'),
-        str(r, 'answer'),
+        typeof body(r).answer === 'string' ? str(r, 'answer') : body(r).answer as Record<string, unknown>,
         seq,
       ),
     ),

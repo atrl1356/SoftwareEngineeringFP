@@ -163,6 +163,11 @@ function selectQ(q: string) {
   preview.value = undefined
   approved.value = []
 }
+function displayAnswer(answer: string, parts?: {q:string;label:string}[]) {
+  if (!parts) return answer
+  const values = JSON.parse(answer) as Record<string,string>
+  return parts.map((p) => p.label + '：' + values[p.q]).join('\n')
+}
 const qpath = () => root() + '/questions/' + selected.value + '/'
 function inspect() {
   return act(async () => {
@@ -368,7 +373,7 @@ function write(confirm: boolean) {
               <tr v-for="r in question.submissions">
                 <td>{{ r.label }}<small v-if="r.code"> · {{ r.code }}</small></td>
                 <td>{{ r.rank }}</td>
-                <td class="answer">{{ r.answer }}</td>
+                <td class="answer">{{ displayAnswer(r.answer, question.parts) }}</td>
               </tr>
               <tr
                 v-for="g in state.groups?.filter(
@@ -387,11 +392,11 @@ function write(confirm: boolean) {
               勝組 <b>{{ question.winner ?? '無有效作答／無勝組' }}</b>
             </p>
             <p v-if="question.winner" class="answer">
-              勝答：{{ question.winningAnswer }} ·
+              勝答：{{ displayAnswer(question.winningAnswer ?? '', question.parts) }} ·
               {{ question.published ? '已公布' : '待確認公布' }}
             </p>
             <button v-if="question.winner" :disabled="busy" @click="inspect">
-              預覽兩格
+              {{ question.parts ? '預覽題組' : '預覽兩格' }}
             </button>
             <button
               v-if="question.published && question.progress !== '已確認寫入'"
@@ -407,7 +412,7 @@ function write(confirm: boolean) {
                 {{ preview.tabTitle }}
               </p>
               <div class="slot" v-for="(s, i) in preview.slots">
-                <b>{{ i ? '搶答勝組' : '作答' }} · {{ s.range }}</b>
+                <b>{{ i % 2 ? '搶答勝組' : '作答' }} · {{ s.range }}</b>
                 <p class="answer">
                   原值 {{ s.value ? JSON.stringify(s.value) : '（空白）' }} →
                   {{ s.expected }}

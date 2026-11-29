@@ -65,7 +65,8 @@ export class Writeback {
     const b = await this.sheets.read(owner, src.book)
     this.checkVersion(aid, version)
     const live = parseBook(b, src.tab, q).questions.find((x) => x.q === q)
-    check(live && live.stem === item.stem, '原題已變更，暫停回寫', 409)
+    const oldParts: {q:string;label:string;stem:string}[] | null = item.parts ? JSON.parse(item.parts) : null
+    check(live && live.stem === item.stem && JSON.stringify(live.parts?.map((p) => [p.q,p.label,p.stem]) ?? null) === JSON.stringify(oldParts?.map((p) => [p.q,p.label,p.stem]) ?? null), '原題已變更，暫停回寫', 409)
     const best = this.db.one(
       `SELECT s.answer,CASE WHEN a.named_groups THEN g.name ELSE g.label END AS display
        FROM submissions s JOIN groups_ g ON g.id=s.gid JOIN activities a ON a.id=s.aid
@@ -79,11 +80,15 @@ export class Writeback {
       src.book,
       src.tab,
     )
-    const slots = live.targets.map((t, i) => {
+    const answers: Record<string,string> | null = oldParts ? JSON.parse(best.answer) : null
+    const entries = live.parts
+      ? live.parts.flatMap((part) => part.targets.map((t, i) => ({ t, expected: i === 0 ? answers![part.q] : best.display })))
+      : live.targets.map((t, i) => ({ t, expected: i === 0 ? best.answer : best.display }))
+    const slots = entries.map(({t, expected}) => {
       const m = marks.find((m) => overlap(m.cell, t.range))
       return {
         ...t,
-        expected: i === 0 ? best.answer : best.display,
+        expected,
         version: m?.version ?? 0,
         writer: m?.job ?? null,
       }
@@ -236,6 +241,7 @@ export class Writeback {
         const old = consent.slots[i]
         return (
           s.range !== old.range ||
+          s.expected !== old.expected ||
           (s.version !== old.version && s.writer !== consent.job) ||
           (!matches(s) && !same(s.value, old.value))
         )

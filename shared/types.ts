@@ -20,6 +20,7 @@ export interface OperationResult {
 export interface Question {
   q: string
   label: string
+  parts?: { q: string; label: string }[]
   winner?: string | null
   winningAnswer?: string
   ownAnswer?: string | null

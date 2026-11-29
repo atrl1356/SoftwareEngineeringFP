@@ -131,13 +131,22 @@ function group() {
 function submit(q: string) {
   return act(async () => {
     const current = generation
+    const question = state.value?.questions.find((item) => item.q === q)
+    const answer = question?.parts
+      ? Object.fromEntries(question.parts.map((part) => [part.q, drafts.value[part.q] ?? '']))
+      : drafts.value[q] ?? ''
     const v = await api<{ status: string }>(
       root() + '/questions/' + q + '/submit',
       token.value,
-      { answer: drafts.value[q] ?? '' },
+      { answer },
     )
     if (current === generation) notice.value = v.status
   })
+}
+function displayAnswer(answer: string, parts?: {q:string;label:string}[]) {
+  if (!parts) return answer
+  const values = JSON.parse(answer) as Record<string,string>
+  return parts.map((p) => p.label + '：' + values[p.q]).join('\n')
 }
 function leave() {
   generation++
@@ -259,13 +268,19 @@ function leave() {
             </div>
             <div v-if="q.ownAnswer != null">
               <small>本組答案</small>
-              <p class="answer">{{ q.ownAnswer }}</p>
+              <p class="answer">{{ displayAnswer(q.ownAnswer, q.parts) }}</p>
             </div>
             <form
               v-else-if="state.phase === '開放中'"
               @submit.prevent="submit(q.q)"
             >
-              <label
+              <label v-for="part in q.parts" :key="part.q"
+                >第 {{ part.label }} 小題<textarea
+                  v-model="drafts[part.q]"
+                  rows="2"
+                  :disabled="!online"
+                ></textarea></label>
+              <label v-if="!q.parts"
                 >本組作答<textarea
                   v-model="drafts[q.q]"
                   rows="2"
@@ -280,7 +295,7 @@ function leave() {
                 勝組 <b>{{ q.winner ?? '無有效作答／無勝組' }}</b>
               </p>
               <p v-if="q.winningAnswer !== undefined" class="answer">
-                公布勝答：{{ q.winningAnswer }}
+                公布勝答：{{ displayAnswer(q.winningAnswer, q.parts) }}
               </p></template
             >
           </article>

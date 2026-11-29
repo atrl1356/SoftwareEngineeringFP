@@ -47,6 +47,7 @@ export interface Question {
   label: string
   stem: string
   targets: Target[]
+  parts?: { q: string; label: string; stem: string; targets: Target[] }[]
 }
 export interface Edit {
   row: number
@@ -91,6 +92,19 @@ const text = (c?: Cell) =>
     c?.userEnteredValue?.stringValue ?? c?.userEnteredValue?.numberValue ?? '',
   )
 const headers = ['題號', '題目', '作答', '搶答勝組']
+/** Normalize identifiers without losing the original label shown to users. */
+export function questionNumber(value: string): { main: string; sub?: string } | null {
+  const normalized = value.trim().replace(/[０-９]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 65248),
+  )
+  const match = /^(\d+)(?:-(\d+))?$/.exec(normalized)
+  if (!match || BigInt(match[1]) === 0n || (match[2] && BigInt(match[2]) === 0n))
+    return null
+  return {
+    main: BigInt(match[1]).toString(),
+    ...(match[2] ? { sub: BigInt(match[2]).toString() } : {}),
+  }
+}
 function target(t: Tab, i: number, j: number): Target {
   const m = t.merges.find((r) => covers(r, i, j))
   const row = m ? (m.startRowIndex ?? 0) : i,
@@ -142,7 +156,9 @@ export function parseBook(book: Book, tabId: number, onlyQuestion?: string) {
     check(labels.filter((x) => x === h).length === 1, '重複表頭：' + h)
   const [num, stem, ans, win] = headers.map((h) => labels.indexOf(h))
   const questions: Question[] = [],
-    seen = new Set<string>()
+    seen = new Set<string>(),
+    kinds = new Map<string, 'single' | 'group'>(),
+    targetsSeen: Range[] = []
   for (let i = head + 1; i < t.rows.length; i++) {
     const cells = t.rows[i],
       label = text(cells[num]).trim(),
@@ -163,15 +179,20 @@ export function parseBook(book: Book, tabId: number, onlyQuestion?: string) {
         ? String(raw.numberValue)
         : (raw?.stringValue?.trim() ?? '')
     ).replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 65248))
-    const valid = /^\d+$/.test(normalized) && BigInt(normalized) > 0n
-    if (onlyQuestion !== undefined && !valid) continue
-    check(valid, '第 ' + (i + 1) + ' 列題號缺少或無效')
-    const q = BigInt(normalized).toString()
+    const number = questionNumber(normalized)
+    if (onlyQuestion !== undefined && !number) continue
+    check(number, '第 ' + (i + 1) + ' 列題號缺少或無效')
+    const q = number.main, partId = number.sub ? q + '-' + number.sub : q
     if (onlyQuestion !== undefined && onlyQuestion !== q) continue
-    check(!seen.has(q), '第 ' + (i + 1) + ' 列題號重複：' + label)
-    seen.add(q)
+    check(!seen.has(partId), '第 ' + (i + 1) + ' 列題號重複：' + label)
+    seen.add(partId)
+    const kind = number.sub ? 'group' : 'single'
+    check(!kinds.has(q) || kinds.get(q) === kind, '第 ' + (i + 1) + ' 列主題號重複：' + label)
+    kinds.set(q, kind)
     const numMerge = t.merges.find((r) => covers(r, i, num))
     const end = numMerge?.endRowIndex ?? i + 1
+    check(!number.sub || (!numMerge || (numMerge.startRowIndex ?? 0) === i && end === i + 1),
+      '第 ' + (i + 1) + ' 列題組子題號不可跨列合併')
     const targets = [ans, win].map((col) => {
       try {
         const a = target(t, i, col)
@@ -195,7 +216,27 @@ export function parseBook(book: Book, tabId: number, onlyQuestion?: string) {
       }
     })
     check(targets[0].address !== targets[1].address, '兩個目標格重疊：' + label)
-    questions.push({ q, label, stem: statement, targets })
+    for (const item of targets) {
+      const area = t.merges.find((m) => covers(m, item.row, item.col)) ?? {
+        startRowIndex: item.row, endRowIndex: item.row + 1,
+        startColumnIndex: item.col, endColumnIndex: item.col + 1,
+      }
+      check(!targetsSeen.some((other) =>
+        (area.startRowIndex ?? 0) < (other.endRowIndex ?? Infinity) &&
+        (other.startRowIndex ?? 0) < (area.endRowIndex ?? Infinity) &&
+        (area.startColumnIndex ?? 0) < (other.endColumnIndex ?? Infinity) &&
+        (other.startColumnIndex ?? 0) < (area.endColumnIndex ?? Infinity)),
+      '題號 ' + label + '：目標格重疊')
+      targetsSeen.push(area)
+    }
+    if (number.sub) {
+      let group = questions.find((item) => item.q === q)
+      if (!group) {
+        group = { q, label: label.split('-')[0], stem: '', targets: [], parts: [] }
+        questions.push(group)
+      }
+      group.parts!.push({ q: partId, label, stem: statement, targets })
+    } else questions.push({ q, label, stem: statement, targets })
     i = end - 1
   }
   check(
